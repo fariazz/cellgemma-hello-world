@@ -6,9 +6,10 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from huggingface_hub import hf_hub_download
+from safetensors.torch import load_file
+from torch import nn
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-
-from stage2 import decode_expression
 
 MODEL = "google/cellgemma-e4b"
 REVISION = "6212145e0131d3744171739ea5232afc6aaa7c76"  # Same release as the prompt data.
@@ -16,6 +17,9 @@ REVISION = "6212145e0131d3744171739ea5232afc6aaa7c76"  # Same release as the pro
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 
+
+# %% Stage 1 — Predict ranked gene changes with CellGemma (GPU)
+# ============================================================================
 
 def ranked_genes(genes, expression):
     """Format the top 1,000 positively expressed genes for the model."""
@@ -73,6 +77,67 @@ answer = tokens[0, inputs.input_ids.shape[1]:]
 response = tokenizer.decode(answer, skip_special_tokens=True).strip()
 print("Stage 1 · ranked residual genes", flush=True)
 print(response, flush=True)
+
+
+# %% Stage 2 — Decode the signed gene list into expression estimates (CPU)
+# ============================================================================
+
+class ExpressionDecoder(nn.Module):
+    """The small feed-forward network used to train the released decoder weights."""
+
+    def __init__(self, input_dim, hidden_dims):
+        super().__init__()
+        width = input_dim + 1  # The extra input is this gene's mean-global expression.
+        self.bn0 = nn.BatchNorm1d(width)
+        layers = [self.bn0]
+        for hidden in hidden_dims:
+            layers.extend([nn.Linear(width, hidden), nn.ReLU()])
+            width = hidden
+        self.mlp = nn.Sequential(*layers, nn.Linear(width, 1))
+
+    def forward(self, features, baseline):
+        baseline = baseline.reshape(-1, 1)
+        delta = self.mlp(torch.cat([features, baseline], dim=1))
+        # Google's trained decoder uses this smooth limit on negative corrections.
+        eps = 1e-6
+        scale = baseline - torch.where(delta >= 0, eps, -eps)
+        negative_delta = scale * (torch.exp((delta / scale).clamp(max=88.0)) - 1)
+        return (torch.where(delta > 0, delta, negative_delta) + eps).flatten()
+
+
+@torch.inference_mode()
+def decode_expression(response, genes, baseline, model_id, revision):
+    """Return predicted expression for every gene and indices of recognized tokens."""
+    gene_index = {name: i for i, name in enumerate(genes)}
+    signed_genes = [(token[0], gene_index[token[1:].upper()]) for token in response.split()
+                    if token.startswith(("+", "-")) and token[1:].upper() in gene_index]
+    predicted = baseline.copy()
+    if not signed_genes:
+        return predicted, []
+
+    # Rank separately within each direction. The last eight inputs identify
+    # the mean-global task used to make this prompt.
+    up = [i for sign, i in signed_genes if sign == "+"]
+    down = [i for sign, i in signed_genes if sign == "-"]
+    features = []
+    for direction, indices in [(1, up), (0, down)]:
+        for rank in range(len(indices)):
+            features.append([direction, rank, len(up), len(down)] + [0] * 7 + [1])
+
+    # Fetch only the Tahoe network configuration and weights (cached after first use).
+    folder = "decoders/tahoe"
+    config_path = hf_hub_download(model_id, f"{folder}/config.json", revision=revision)
+    weights_path = hf_hub_download(model_id, f"{folder}/model.safetensors", revision=revision)
+    config = json.loads(Path(config_path).read_text())
+    decoder = ExpressionDecoder(config["input_dim"], config["hidden_dims"]).eval()
+    decoder.load_state_dict(load_file(weights_path, device="cpu"))
+
+    indices = up + down
+    corrections = decoder(torch.tensor(features, dtype=torch.float32),
+                          torch.from_numpy(baseline[indices]))
+    predicted[indices] = baseline[indices] + corrections.numpy()
+    return predicted, [i for _, i in signed_genes]
+
 
 # 5. The Tahoe decoder runs on the CPU. Compare its predicted expression to
 # the untreated cell to get the predicted change on the log-expression scale.

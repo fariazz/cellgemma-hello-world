@@ -17,7 +17,7 @@ uv venv --python python3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 ```
 
-Stage 1 uses the 4-bit GPU setup. On first use it downloads about 15.5 GB of original model weights and quantizes the linear layers during loading. Stage 2 uses a separate Tahoe decoder from the same pinned release. Its weights are 12,100 bytes and its configuration is 68 bytes. Both are cached automatically. Our [Stage 2 code](stage2.py) runs on the CPU. [Google’s Tahoe decoder files](https://huggingface.co/google/cellgemma-e4b/tree/6212145e0131d3744171739ea5232afc6aaa7c76/decoders/tahoe)
+Stage 1 uses the 4-bit GPU setup. On first use it downloads about 15.5 GB of original model weights and quantizes the linear layers during loading. Stage 2 uses a separate Tahoe decoder from the same pinned release. Its weights are 12,100 bytes and its configuration is 68 bytes. Both are cached automatically. The Stage 2 section of the script runs on the CPU. [Google’s Tahoe decoder files](https://huggingface.co/google/cellgemma-e4b/tree/6212145e0131d3744171739ea5232afc6aaa7c76/decoders/tahoe)
 
 ## Follow one gene through the example
 
