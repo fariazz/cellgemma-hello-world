@@ -1,23 +1,31 @@
 # CellGemma hello world
 
-Predict the RNA response of one A549 lung cell to Panobinostat at 0.5 µM. Start with [the commented Python script](predict.py). It sends [one prepared prompt](prompt.txt) to CellGemma and prints a short sample of ranked, signed genes.
+Predict the RNA response of one untreated A549 lung cell to Panobinostat at 0.5 µM. Follow [predict.py](predict.py) from the two input files through the signed gene list (Stage 1) to numerical expression estimates (Stage 2).
 
-## Run on an NVIDIA GPU
+## Run the example
 
-From this directory, with Python 3.12 and `uv` installed, run:
+From this directory, run the following command with the existing virtual environment.
+
+```bash
+.venv/bin/python predict.py
+```
+
+For a fresh setup on Linux with an NVIDIA GPU, Python 3.12 and `uv`, create the environment first.
 
 ```bash
 uv venv --python python3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-.venv/bin/python predict.py
 ```
 
-On later runs, just use the last command. The first run downloads about 15.5 GB of model weights into the Hugging Face cache. The script quantizes the linear layers to 4 bits as it loads the model on the GPU.
+Stage 1 uses the 4-bit GPU setup. On first use it downloads about 15.5 GB of original model weights and quantizes the linear layers during loading. Stage 2 uses a separate Tahoe decoder from the same pinned release. Its weights are 12,100 bytes and its configuration is 68 bytes. Both are cached automatically. Our [Stage 2 code](stage2.py) runs on the CPU. [Google’s Tahoe decoder files](https://huggingface.co/google/cellgemma-e4b/tree/6212145e0131d3744171739ea5232afc6aaa7c76/decoders/tahoe)
 
-## Read the input and output
+## Follow one gene through the example
 
-The prompt uses Google's bundled Tahoe A549 control cell 0. The `Source:` line lists its 1,000 highest-ranked positively expressed genes. For the `Mean Global prediction:` line, add Tahoe's mean change to each gene's starting expression, clip at zero, then rank again. Both lists are already in the text file so you can read the complete model input. [Google's inference walkthrough](https://gemma.ai/models/cellgemma/inference/) · [Source data and checkpoint](https://huggingface.co/google/cellgemma-e4b/tree/6212145e0131d3744171739ea5232afc6aaa7c76)
+1. Look up `HSPA5` in [control_a549.json](data/control_a549.json). Its value is the starting normalized RNA expression for that gene. This file contains all 19,720 gene values for Tahoe A549 control cell 0 (ID `95_006_105-lib_1873`), extracted from Google’s sample and keyed by gene symbol for readability. [Original control data](https://huggingface.co/google/cellgemma-e4b/blob/6212145e0131d3744171739ea5232afc6aaa7c76/controls_sample.json)
+2. Look up the same gene in [mean_delta_global.json](data/mean_delta_global.json). This is Google’s Tahoe reference file. Add the shift to the untreated value and clip at zero to get the mean-global estimate. Python does this for every gene. [Original mean shifts](https://huggingface.co/google/cellgemma-e4b/blob/6212145e0131d3744171739ea5232afc6aaa7c76/decoders/tahoe/mean_delta_global.json)
+3. For Stage 1, Python ranks the untreated values and the mean-global estimates independently and fills the two placeholders in [prompt.txt](prompt.txt). CellGemma sees up to 1,000 genes in each list and the proposed drug. Read a generated `+HSPA5` as a positive correction relative to the mean-global estimate.
+4. For Stage 2, the decoder uses each emitted gene’s direction, rank, list lengths and numerical baseline to estimate its correction. Add the correction to the mean-global estimate to get `predicted`. Subtract `untreated` from that value to get `change_vs_untreated` on the notebook’s log-expression scale. [Google’s inference walkthrough](https://gemma.ai/models/cellgemma/inference/)
 
-Read `+GENE` as higher than the average-treatment prediction and `-GENE` as lower. The 50-token limit keeps this first run short and can cut off the last entry. Stage 1 ends at this ranked list.
+In the local demo, HSPA5 started at 0.450. The mean-global estimate was 0.411, Stage 1 emitted `+HSPA5`, and Stage 2 predicted 0.519. That gives a change of +0.069 relative to the untreated cell.
 
-The first six entries from the local 4-bit run were `+HSPA5 -SMAD3 +HSP90AA1 -MDM2 +HSP90B1 -CA12`.
+The script prints the first six recognized genes and writes one row per gene to `prediction.csv`. The 50-token limit makes this a short demo. For a gene absent from the response, `stage1_emitted` is false and its prediction equals the mean-global estimate. Even for emitted genes, truncating the list can affect the estimated correction because the decoder uses list lengths as inputs. Google’s full-length example allows up to 8,192 new tokens. [Generation settings](https://gemma.ai/models/cellgemma/inference/)

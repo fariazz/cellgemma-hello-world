@@ -4,3 +4,4 @@ bitsandbytes==0.50.2
 accelerate==1.16.0
 huggingface-hub==2.5.0
 numpy==2.5.5
+safetensors==0.8.0
