@@ -1,0 +1,6 @@
+torch==2.12.1
+transformers==5.25.1
+bitsandbytes==0.50.2
+accelerate==1.16.0
+huggingface-hub==2.5.0
+numpy==2.5.5

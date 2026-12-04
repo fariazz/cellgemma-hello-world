@@ -1,0 +1,11 @@
+# Local Python environment and bytecode
+.venv/
+__pycache__/
+*.py[cod]
+
+# Downloaded model files and local credentials
+.cache/
+*.safetensors
+.env
+.env.*
+!.env.example
