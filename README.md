@@ -1,5 +1,7 @@
 # CellGemma hello world
 
+This is a learning project based on [Google’s official CellGemma inference notebook](https://colab.research.google.com/github/google-gemma/docs/blob/main/docs/notebooks/cellgemma-inference.ipynb). It walks through one example so you can see how a cell’s RNA measurements become a model prediction.
+
 Predict the RNA response of one untreated A549 lung cell to Panobinostat at 0.5 µM. Follow [predict.py](predict.py) from the two input files through the signed gene list (Stage 1) to numerical expression estimates (Stage 2).
 
 ## Run the example
